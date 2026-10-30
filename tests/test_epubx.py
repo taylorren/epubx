@@ -24,6 +24,7 @@ from fixtures import (  # noqa: E402
     write_chapter_epub,
     write_circled_note_epub,
     write_epub,
+    write_foot_fragment_epub,
     write_multiblock_note_epub,
     write_mutual_footnote_epub,
     write_scan_epub,
@@ -526,6 +527,20 @@ def test_circled_digit_markers_are_footnotes(tmp_path):
     assert [e.text for e in edges] == ["①", "②"]
     assert [e.note_text for e in edges] == [
         "① The first note's text.", "② The second note's text."]
+
+
+def test_foot_fragment_markers_are_footnotes(tmp_path):
+    """自由的窄廊 names every marker `#foot-1` and gives the note the matching
+    id, with no semantic type and no footnote class of its own — the fragment is
+    what makes the link a marker. The note's own back-link stays a native link,
+    and the note's printed number is part of its text, not something to strip."""
+    path = write_foot_fragment_epub(tmp_path / "foot.epub")
+    with open_book(path) as b:
+        edges = b.chapters[0].footnotes
+    assert [e.href for e in edges] == ["foot.xhtml#foot-1", "foot.xhtml#foot-2"]
+    assert [e.text for e in edges] == ["1", "2"]
+    assert [e.note_text for e in edges] == [
+        "1 The first note's text.", "2 The second note's text."]
 
 
 # -- immutability ---------------------------------------------------------

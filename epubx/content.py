@@ -61,12 +61,16 @@ MATH_TAGS = {"math"}
 CONTAINER_TAGS = {"aside", "section", "nav", "header", "footer", "article", "div"}
 # `epub:type="pagebreak"` appears 516 times in the corpus.
 PAGEBREAK_MARKERS = {"pagebreak", "page-break"}
-# 7,905 footnote markers across 23 books in the corpus.
-FOOTNOTE_CLASS = re.compile(r"(^|[-_ ])(fn|footnote|noteref|endnote)([-_ ]|$)")
+# 7,905 footnote markers across 23 books in the corpus. `foot` is a token of
+# its own, not a prefix of `footnote`: 自由的窄廊 writes every marker as
+# `href="ch1.xhtml#foot-1"` with `class="ref"` — no semantic type, no footnote
+# class — and names each note's element `id="foot-1"`, so the fragment is the
+# only thing that says what the link is.
+FOOTNOTE_CLASS = re.compile(r"(^|[-_ ])(fn|footnote|foot|noteref|endnote)([-_ ]|$)")
 # Word and Calibre pipelines name footnotes with compact ids that carry no
 # separator and no semantics: fn674, _ftn5, note12, endnote-2. The token
 # list mirrors FOOTNOTE_CLASS; the compact forms are what those exports emit.
-COMPACT_FRAGMENT = re.compile(r"^(?:_?ftn|fn|note|endnote|footnote)[-_.]?\d+$")
+COMPACT_FRAGMENT = re.compile(r"^(?:_?ftn|fn|footnote|foot|note|endnote)[-_.]?\d+$")
 # A marker printed as a circled or parenthesised digit — ①②③, ⑴⑵, ❶❷. A CJK
 # edition uses these where a Latin book prints a bare `1`; the marker then
 # carries no semantic type, no footnote class and an id no scheme recognises

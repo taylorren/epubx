@@ -418,6 +418,32 @@ def write_circled_note_epub(path) -> Path:
     return write_chapter_epub(path, CIRCLED_NOTE_CHAPTER, href="circled.xhtml")
 
 
+# The `foot-N` convention (自由的窄廊): the marker names its own file and a
+# `foot-N` fragment, carries `class="ref"` and no semantic type, and prints its
+# number inside a `<span>`; the note it opens is a `class="footnote"
+# epub:type="footnote"` paragraph whose own id is that fragment. Nothing but the
+# fragment says the link is a marker — no `noteref`, no footnote class — so
+# recognition has to read it.
+FOOT_FRAGMENT_CHAPTER = """<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>Foot Notes</title></head>
+<body>
+  <p class="blockquote">Body prose carries a marker<a class="ref" href="foot.xhtml#foot-1" id="back-1"><span class="tcy">1</span></a> and keeps going for a while, the way real text does.</p>
+  <p class="blockquote">A second marker<a class="ref" href="foot.xhtml#foot-2" id="back-2"><span class="tcy">2</span></a> sits inside the prose too.</p>
+  <hr/>
+  <p class="footnote" epub:type="footnote" id="foot-1"><a href="foot.xhtml#back-1"><span class="tcy">1</span></a>&#160;The first note's text.</p>
+  <p class="footnote" epub:type="footnote" id="foot-2"><a href="foot.xhtml#back-2"><span class="tcy">2</span></a>&#160;The second note's text.</p>
+</body>
+</html>
+"""
+
+
+def write_foot_fragment_epub(path) -> Path:
+    """A one-chapter book whose footnote markers are named `#foot-N`."""
+    return write_chapter_epub(path, FOOT_FRAGMENT_CHAPTER, href="foot.xhtml")
+
+
 # Two chapters whose notes reference each other. Resolving either one walks the
 # other, which walks back into the first — the reentrant path of PITFALLS §17,
 # and the only path on which `parse_document`'s freeze could be lost, because

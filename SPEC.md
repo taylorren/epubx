@@ -207,9 +207,15 @@ Measured over the full set with `tools/audit_corpus.py`:
 - **15,308 chapters, 721,089 blocks, 104,659,634 characters** of text across 296
   supported books.
 - **Zero uncaught exceptions and zero RED findings** — nothing that should render
-  fails to. 23 AMBER findings, all degraded-but-readable: 3 books with TOC
+  fails to. 36 AMBER findings, all degraded-but-readable: 3 books with TOC
   entries pointing at missing members, 4 with images referenced but not bundled,
-  2 with unresolved footnotes.
+  2 with unresolved footnotes, 13 whose contents names less than half its spine
+  (a drawer with next to nothing in it).
+- **Unlisted spine: 3,110 documents across 271 of 297 supported books** — spine
+  pages no TOC entry names (title pages, promo pages, photo inserts: 自由的窄廊's
+  fifteen 相片集 plates hid there while its text cited them). The count is
+  inventory, not a defect — most books leave something out — and the audit flags
+  only a contents that reaches less than half the spine.
 - **7,905 footnote references, 5 unresolved** — 2 are the publisher typo recorded
   under Known limitations, 3 point at external web URLs.
 - OPF version: **2.0 → 284, 3.0 → 16**. No book declares 1.0 or 1.1.

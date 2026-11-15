@@ -13,9 +13,15 @@ Findings are graded:
   AMBER   degraded but readable: dangling footnotes, TOC entries pointing at
           missing members, referenced images that are not bundled, manifest
           entries missing from the archive, chapters whose extracted text is
-          far smaller than their markup (the lost-text smell, PITFALLS 1/14).
+          far smaller than their markup (the lost-text smell, PITFALLS 1/14),
+          a book whose contents names less than half its spine (a drawer with
+          next to nothing in it).
   FACTS   inventory only, never flagged: missing title/author/language, EPUB
-          version mix, block-kind histogram, covers, font obfuscation.
+          version mix, block-kind histogram, covers, font obfuscation, spine
+          documents no TOC entry names (measured, not judged: leaving a title
+          page or a promo page out of the contents is normal — 271 of 297
+          supported corpus books do it; 自由的窄廊's fifteen photo plates hid
+          there).
 
 Deferred cases (DRM, image-only) are listed as named by the library, since
 naming them is the design, not a defect.
@@ -187,6 +193,25 @@ def audit_book(path: Path, corpus: Path) -> tuple[dict, list[tuple[str, str]]]:
                 facts["foot_refs"] = facts["foot_dangling"] = None
                 return facts, findings
 
+            # Spine documents no TOC entry names: pages the reading order
+            # holds that no drawer can reach. Measured first, judged only
+            # when the loss is severe — leaving a title page, a promo page or
+            # a photo insert out of the contents is common bookmaking (271 of
+            # 297 supported corpus books do it, 3,110 pages in total;
+            # 自由的窄廊's fifteen 相片集 plates hid there while its text
+            # cited them). So the count is inventory, and only a contents
+            # that reaches less than half the spine — a drawer with next to
+            # nothing in it — is flagged for a human.
+            named = {node.href for node in flatten_toc(book.toc) if node.href}
+            unlisted = [href for href in book.spine if href not in named]
+            if unlisted and len(unlisted) * 2 > len(book.spine):
+                findings.append((
+                    "amber",
+                    f"{len(unlisted)}/{len(book.spine)} spine documents no TOC "
+                    f"entry names - contents reaches less than half the "
+                    f"reading order (e.g. {unlisted[0]})",
+                ))
+
             kinds: Counter = Counter()
             images_seen: set[str] = set()
             text_chars = blocks_total = 0
@@ -282,6 +307,7 @@ def audit_book(path: Path, corpus: Path) -> tuple[dict, list[tuple[str, str]]]:
                 text_chars=text_chars,
                 foot_refs=foot_refs,
                 foot_dangling=foot_dangling,
+                unlisted_spine=len(unlisted),
                 kinds=kinds,
                 external_imgs=external_imgs,
             )
@@ -387,6 +413,8 @@ def main() -> int:
     total_text = sum(f.get("text_chars") or 0 for f in facts)
     total_foot = sum(f.get("foot_refs") or 0 for f in facts)
     total_dangle = sum(f.get("foot_dangling") or 0 for f in facts)
+    total_unlisted = sum(f.get("unlisted_spine") or 0 for f in facts)
+    unlisted_books = sum(1 for f in facts if f.get("unlisted_spine"))
 
     print()
     print("FACTS - inventory, never flagged")
@@ -399,6 +427,8 @@ def main() -> int:
     print(f"  blocks        {total_blocks} total")
     print(f"  text          {total_text:,} chars across {len(supported)} supported books")
     print(f"  footnotes     {total_foot} refs, {total_dangle} dangling")
+    print(f"  unlisted spine {total_unlisted:,} doc(s) in {unlisted_books} books"
+          " - pages no TOC entry names")
     print(f"  cover present {pct(n_cover, total)}")
     print(f"  obfuscated fonts in {n_fonts} books (not DRM - readable)")
     print("  block kinds   " + " - ".join(f"{k} {n}" for k, n in kinds.most_common()))

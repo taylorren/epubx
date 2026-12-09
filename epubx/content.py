@@ -32,7 +32,7 @@ from .model import (
     Block,
     Image,
 )
-from .xmlutil import epub_type, text_of
+from .xmlutil import epub_type, local_name, text_of
 
 
 def _freeze_block(block: Block) -> Block:
@@ -102,7 +102,8 @@ class _Builder:
         self.blocks: list[Block] = []
         self._ordinal = 0
         self._by_dom_id: dict[str, str] = {}
-        self._emitted: list[tuple] = []
+        self._dom_id_block: dict[str, Block] = {}
+        self._emitted: dict[int, tuple[object, Block]] = {}
         # Elements whose own tail was already folded into a block's text by
         # `text_of`. The walker emits loose text around blocks, and must not
         # emit these tails a second time. Refs are held so `id()` stays valid
@@ -111,7 +112,7 @@ class _Builder:
         self._tail_refs: list = []
         self._pending_element = None
         self._pending_dom_id: str | None = None
-        self._seen_refs: dict = {}  # (sourceline, href) -> element, see _footnote_ref
+        self._seen_refs: dict[int, object] = {}  # id(element) -> element
         self.base = href  # relative hrefs resolve against this document
 
     # -- emission --------------------------------------------------------
@@ -125,11 +126,12 @@ class _Builder:
         element, self._pending_element = self._pending_element, None
         if element is not None:
             # Which element this block was emitted from. The element is held
-            # strongly: keying on `id(element)` would alias once lxml recycles
-            # a proxy, which silently mis-attributes every later id.
-            self._emitted.append((element, block))
+            # strongly: keying on `id(element)` alone would alias once lxml
+            # recycles a proxy, which silently mis-attributes every later id.
+            self._emitted[id(element)] = (element, block)
         if dom_id:
             self._by_dom_id.setdefault(dom_id, block.id)
+            self._dom_id_block.setdefault(dom_id, block)
             block.attributes["dom_ids"] = block.attributes.get("dom_ids", ()) + (dom_id,)
         self.blocks.append(block)
         return block
@@ -140,7 +142,7 @@ class _Builder:
         self._pending_element = element
         return self.make(kind, **kwargs)
 
-    def _text(self, element) -> str:
+    def _text(self, element, *, skip_tags=(), skip_sep: str = "") -> str:
         """`text_of`, recording that the element's own tail is now spoken for.
 
         `text_of` reads an element's tail as well as its content, so a block
@@ -150,7 +152,7 @@ class _Builder:
         """
         self._tail_consumed.add(id(element))
         self._tail_refs.append(element)
-        return text_of(element)
+        return text_of(element, skip_tags=skip_tags, skip_sep=skip_sep)
 
     def sub(self, fn, *args, **kwargs) -> tuple[Block, ...]:
         """Build nested blocks *without* adding them to the flat sequence.
@@ -204,14 +206,22 @@ class _Builder:
         self.make(PARAGRAPH, text=collapsed, attributes=attributes)
 
     def visit(self, element, in_footnote: bool = False) -> None:
-        tag = element.tag.lower()
+        tag = local_name(element)
         types = set(epub_type(element))
 
+        if tag == "head":
+            # `<title>` and head metadata are not body prose; keep only
+            # `<script>`/`<style>` per "parse, don't judge".
+            for child in element:
+                if local_name(child) in ("script", "style"):
+                    self.visit(child, in_footnote)
+            return
         if PAGEBREAK_MARKERS & types or tag == "pagebreak":
             self.emit(element, PAGE_BREAK)
             return
         if tag in HEADING_TAGS:
             self.emit(element, HEADING, text=self._text(element) or None,
+                      images=self._images_of(_iter_tag(element, "img")),
                       attributes={"level": int(tag[1])})
             return
         if tag == "img":
@@ -222,10 +232,11 @@ class _Builder:
             return
         if tag in QUOTE_TAGS:
             self.emit(element, QUOTE, text=self._text(element) or None,
-                      images=self._images_of(element.iter("img")))
+                      images=self._images_of(_iter_tag(element, "img")))
             return
         if tag in PREFORMATTED_TAGS:
-            self.emit(element, PREFORMATTED, text=self._text(element) or None)
+            self.emit(element, PREFORMATTED, text=self._text(element) or None,
+                      images=self._images_of(_iter_tag(element, "img")))
             return
         if tag in MATH_TAGS or "mathml" in types:
             self.emit(element, MATH, text=self._text(element) or None,
@@ -302,7 +313,7 @@ class _Builder:
         - A genuine wrapper (`<section>`, `<aside>`) holds blocks and is left
           to recurse.
         """
-        if element.tag.lower() == "div" and (
+        if local_name(element) == "div" and (
             _is_paragraph_div(element) or _holds_bare_text(element)
         ):
             self._paragraph(element, in_footnote)
@@ -310,37 +321,26 @@ class _Builder:
         self._container(element, in_footnote, types)
 
     def _paragraph(self, element, in_footnote: bool) -> None:
-        images = self._images_of(element.iter("img"))
-        maths = list(element.iter("math"))
-        if images and not text_of(element):
+        images = self._images_of(_iter_tag(element, "img"))
+        maths = list(_iter_tag(element, "math"))
+        if images and not text_of(element, include_tail=False):
             self._figure_images(element, images)
             return
         attributes: dict = {}
         if in_footnote:
             attributes["footnote"] = True
-        self.emit(element, PARAGRAPH, text=self._text_excluding(element, maths),
+        text = self._text(element, skip_tags=MATH_TAGS) or None
+        self.emit(element, PARAGRAPH, text=text,
                   images=images, attributes=attributes)
         # Inline math is still a first-class block; it just is not also prose.
         for math in maths:
-            self.emit(math, MATH, text=text_of(math) or None,
+            self.emit(math, MATH, text=text_of(math, include_tail=False) or None,
                       attributes=_math_attrs(math))
         # A noteref marker inside prose is a graph edge of its own, so that
         # `target_id` resolution has something to attach to.
-        for anchor in element.iter("a"):
+        for anchor in _iter_tag(element, "a"):
             if self._is_footnote_ref(anchor):
                 self._footnote_ref(anchor)
-
-    def _text_excluding(self, element, exclude) -> str | None:
-        """The paragraph's text, minus any inline math it contains."""
-        if not exclude:
-            return self._text(element) or None
-        skip = {id(node) for math in exclude for node in math.iter()}
-        parts = [
-            node.text for node in element.iter()
-            if id(node) not in skip and isinstance(getattr(node, "tag", None), str)
-            and node.tag not in ("script", "style") and node.text
-        ]
-        return " ".join("".join(parts).split()) or None
 
     # -- footnotes -------------------------------------------------------
 
@@ -375,11 +375,10 @@ class _Builder:
         # The marker's printed text is the anchor's own content — not the
         # prose that follows it, which text_of folds in from the tail.
         text = " ".join("".join(element.itertext()).split()) or None
-        # Remember where this anchor was reported from: the completion sweep
-        # (_sweep_unclaimed_refs) must not report it a second time. lxml
-        # proxies recycle, so the key pairs the source position with the
-        # href and holds the element strongly.
-        self._seen_refs[(element.sourceline, href)] = element
+        # Remember this exact anchor element so the completion sweeps do not
+        # report it a second time. Holding the element strongly prevents lxml
+        # from recycling the proxy and aliasing `id(element)`.
+        self._seen_refs[id(element)] = element
         self.emit(element, FOOTNOTE_REF, text=text, attributes=attributes)
 
     def _sweep_symbol_markers(self, root) -> None:
@@ -394,9 +393,8 @@ class _Builder:
         link and still jumps to the marker.
         """
         order = {block.id: i for i, block in enumerate(self.blocks)}
-        for element in root.iter("a"):
-            key = (element.sourceline, element.get("href") or "")
-            if key in self._seen_refs:
+        for element in _iter_tag(root, "a"):
+            if id(element) in self._seen_refs:
                 continue
             text = " ".join("".join(element.itertext()).split())
             if not FOOTNOTE_SYMBOL.fullmatch(text):
@@ -440,10 +438,7 @@ class _Builder:
     @staticmethod
     def _all_blocks(blocks):
         for block in blocks:
-            yield block
-            yield from block.items
-            for row in block.rows:
-                yield from row
+            yield from block
 
     def _cross_document(self, href: str) -> str | None:
         """A link leaving this chapter: find the id in the target chapter."""
@@ -482,27 +477,34 @@ class _Builder:
 
     def _list(self, element, in_footnote: bool) -> None:
         """A list owns its items; a nested list lives inside its item."""
-        ordered = element.tag.lower() == "ol"
+        ordered = local_name(element) == "ol"
         items = self.sub(self._list_items, element, in_footnote)
         self.emit(element, LIST, items=items, ordered=ordered,
                   attributes={"start": element.get("start")})
 
     def _list_items(self, element, in_footnote: bool) -> None:
         for li in element:
-            if not isinstance(getattr(li, "tag", None), str) or li.tag.lower() != "li":
+            if local_name(li) != "li":
                 continue
-            nested = self.sub(self._list, li, in_footnote) if self._has_list(li) else ()
+            nested = self.sub(self._nested_lists, li, in_footnote) if self._has_list(li) else ()
             self._pending_dom_id = li.get("id")
             self._pending_element = li
-            self.make(LIST, text=self._text(li) or None, items=nested,
+            text = self._text(li, skip_tags=("ul", "ol", "dl"), skip_sep=" ") or None
+            images = self._images_of(_iter_tag(li, "img", skip_tags=("ul", "ol", "dl")))
+            self.make(LIST, text=text, items=nested, images=images,
                       attributes={"element": "li"})
+
+    def _nested_lists(self, li, in_footnote: bool) -> None:
+        for child in li:
+            name = local_name(child)
+            if name in ("ul", "ol"):
+                self._list(child, in_footnote)
+            elif name == "dl":
+                self._definition_list(child)
 
     @staticmethod
     def _has_list(element) -> bool:
-        return any(
-            isinstance(getattr(c, "tag", None), str) and c.tag.lower() in ("ul", "ol", "dl")
-            for c in element
-        )
+        return any(local_name(c) in ("ul", "ol", "dl") for c in element)
 
     def _definition_list(self, element) -> None:
         """`dt`/`dd` pairs; each definition carries the term it glosses."""
@@ -512,9 +514,7 @@ class _Builder:
     def _definition_items(self, element) -> None:
         term = ""
         for child in element:
-            if not isinstance(getattr(child, "tag", None), str):
-                continue
-            tag = child.tag.lower()
+            tag = local_name(child)
             if tag == "dt":
                 text = self._text(child)
                 term = f"{term} {text}" if term else text
@@ -524,7 +524,9 @@ class _Builder:
                 # resolves to the definition's text and not to the whole list.
                 self._pending_dom_id = child.get("id")
                 self._pending_element = child
+                images = self._images_of(_iter_tag(child, "img", skip_tags=("ul", "ol", "dl")))
                 self.make(DEFINITION_LIST, text=self._text(child) or None,
+                          images=images,
                           attributes={"term": term, "glossdef": True})
                 term = ""
 
@@ -534,14 +536,11 @@ class _Builder:
         outer, self.blocks = self.blocks, []
         try:
             rows = []
-            for tr in element.iter("tr"):
-                if not isinstance(getattr(tr, "tag", None), str):
-                    continue
+            for tr in _iter_tag(element, "tr"):
                 cells = [
                     self._cell(cell)
                     for cell in tr
-                    if isinstance(getattr(cell, "tag", None), str)
-                    and cell.tag.lower() in ("td", "th")
+                    if local_name(cell) in ("td", "th")
                 ]
                 if cells:
                     rows.append(tuple(cells))
@@ -555,23 +554,21 @@ class _Builder:
         self._pending_dom_id = cell.get("id")
         self._pending_element = cell
         return self.make(PARAGRAPH, text=self._text(cell) or None,
-                         images=self._images_of(cell.iter("img")),
-                         attributes={"element": cell.tag.lower()})
+                         images=self._images_of(_iter_tag(cell, "img")),
+                         attributes={"element": local_name(cell)})
 
     @staticmethod
     def _caption_of(element) -> str | None:
         for child in element:
-            if isinstance(getattr(child, "tag", None), str) and \
-                    child.tag.lower() == "caption":
+            if local_name(child) == "caption":
                 return text_of(child) or None
         return None
 
     def _figure(self, element) -> None:
-        images = self._images_of(element.iter("img"))
+        images = self._images_of(_iter_tag(element, "img"))
         caption = ""
         for child in element:
-            if isinstance(getattr(child, "tag", None), str) and \
-                    child.tag.lower() == "figcaption":
+            if local_name(child) == "figcaption":
                 caption = text_of(child)
         self.emit(element, FIGURE, images=images, text=caption or None,
                   attributes={"caption": caption or None})
@@ -609,8 +606,7 @@ class _Builder:
         """
         found = []
         for node in element.iter():
-            tag = getattr(node, "tag", None)
-            if not isinstance(tag, str) or tag.rsplit("}", 1)[-1] != "image":
+            if local_name(node) != "image":
                 continue
             # lxml's HTML parser leaves `xlink:href` as a literal prefixed name
             # rather than expanding it to a Clark-notation attribute, while an
@@ -632,6 +628,21 @@ class _Builder:
                 return entry["media_type"]
         suffix = path.rsplit(".", 1)[-1].lower()
         return MEDIA_TYPES_BY_SUFFIX.get(suffix)
+
+
+def _iter_tag(element, name: str, *, skip_tags=()):
+    """Yield descendants (and self when unfiltered) matching `local_name`."""
+    if not skip_tags:
+        for node in element.iter():
+            if local_name(node) == name:
+                yield node
+        return
+    for child in element:
+        tag = local_name(child)
+        if tag == name:
+            yield child
+        if tag and tag not in skip_tags:
+            yield from _iter_tag(child, name, skip_tags=skip_tags)
 
 
 # Calibre and the publishers that copy it mark body text with a class rather than
@@ -681,15 +692,14 @@ def _holds_bare_text(element) -> bool:
     tails = "".join(
         (child.tail or "")
         for child in element
-        if isinstance(getattr(child, "tag", None), str)
-        and child.tag.lower() == "br"
+        if local_name(child) == "br"
     ).strip()
     if not (own or tails):
         return False
     for child in element:
-        if not isinstance(getattr(child, "tag", None), str):
+        tag = local_name(child)
+        if not tag:
             continue
-        tag = child.tag.lower()
         if tag in HEADING_TAGS or tag in ("br", "hr", "img", "span", "a", "em",
                                           "strong", "b", "i", "sup", "sub"):
             continue  # inline or heading: not a container for the prose
@@ -722,7 +732,7 @@ def _math_attrs(element) -> dict:
         if tag is None:
             return None
         return {
-            "tag": tag.rsplit("}", 1)[-1],
+            "tag": tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1],
             "text": (node.text or "").strip() or None,
             "children": [c for c in (walk(child) for child in node) if c],
         }
@@ -774,9 +784,8 @@ def _sweep_unclaimed_refs(builder: "_Builder", root) -> None:
     Swept markers join the end of the flat sequence: their position is the
     document's, their internal order is the graph's own.
     """
-    for element in root.iter("a"):
-        key = (element.sourceline, element.get("href") or "")
-        if key in builder._seen_refs:
+    for element in _iter_tag(root, "a"):
+        if id(element) in builder._seen_refs:
             continue
         if _Builder._is_footnote_ref(element):
             builder._footnote_ref(element)
@@ -810,15 +819,15 @@ def _claim_stray_ids(builder, root) -> None:
 
 
 def _attach_dom_id(builder, block, dom_id: str) -> None:
+    prev = builder._dom_id_block.get(dom_id)
+    if prev is not None and prev is not block:
+        stale = prev.attributes.get("dom_ids", ())
+        if dom_id in stale:
+            prev.attributes["dom_ids"] = tuple(d for d in stale if d != dom_id)
     known = block.attributes.get("dom_ids", ())
     if dom_id not in known:
         block.attributes["dom_ids"] = known + (dom_id,)
-    for other in builder._all_blocks(builder.blocks):
-        if other is block:
-            continue
-        stale = other.attributes.get("dom_ids", ())
-        if dom_id in stale:
-            other.attributes["dom_ids"] = tuple(d for d in stale if d != dom_id)
+    builder._dom_id_block[dom_id] = block
 
 
 def _owning_block(builder, node):
@@ -837,16 +846,15 @@ def _owning_block(builder, node):
     bare `<div>`s: a real book's 40 endnotes all sat on a `<div>` whose only
     child was the paragraph holding the note's text.
     """
-    emitted = dict((id(element), block) for element, block in builder._emitted)
-    block = emitted.get(id(node))
-    if block is not None:
-        return block
+    entry = builder._emitted.get(id(node))
+    if entry is not None:
+        return entry[1]
     for descendant in node.iterdescendants():
-        block = emitted.get(id(descendant))
-        if block is not None:
-            return block
+        entry = builder._emitted.get(id(descendant))
+        if entry is not None:
+            return entry[1]
     for candidate in node.iterancestors():
-        block = emitted.get(id(candidate))
-        if block is not None:
-            return block
+        entry = builder._emitted.get(id(candidate))
+        if entry is not None:
+            return entry[1]
     return None

@@ -58,6 +58,7 @@ def test_chapter_count_matches_spine():
         with epubx.open_book(path) as book:
             spine = [ref for ref in book.manifest]
             assert len(book.chapters) <= len(spine)
+            assert all(book.chapters[c.index] is c for c in book.chapters)
 
 
 def test_open_is_under_fifty_milliseconds():

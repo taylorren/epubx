@@ -327,7 +327,7 @@ class Book:
 
     def _parse_spine(self, spine) -> None:
         """Spine order defines chapter order; `linear="no"` is kept, not judged."""
-        for pos, ref in enumerate(spine):
+        for ref in spine:
             if local_name(ref) != "itemref":
                 continue
             entry = self._manifest.get(ref.get("idref") or "")
@@ -335,7 +335,7 @@ class Book:
                 continue  # dangling idref: skip, never raise
             self._spine.append(
                 Chapter(
-                    index=pos,
+                    index=len(self._spine),
                     href=entry["href"],
                     media_type=entry["media_type"],
                     _book=self,

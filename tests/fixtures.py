@@ -196,7 +196,8 @@ CHAPTER_2 = """<?xml version="1.0" encoding="utf-8"?>
 
 def write_epub(path, *, with_ncx: bool = True, with_nav: bool = True,
                drm: bool = False, bom: bool = False, roles: bool = False,
-               cover_via: str | None = None, obfuscated_fonts: bool = False):
+               cover_via: str | None = None, obfuscated_fonts: bool = False,
+               dangling_spine: bool = False):
     """Write a synthetic EPUB exercising every modelled block kind.
 
     `cover_via` selects the cover convention: "guide", "meta", "properties" or
@@ -233,6 +234,13 @@ def write_epub(path, *, with_ncx: bool = True, with_nav: bool = True,
     )
     if not with_nav:  # nav detection is by manifest `properties`
         opf = opf.replace('          properties="nav"', "")
+    if dangling_spine:
+        opf = opf.replace(
+            '    <itemref idref="c1"/>',
+            '    <!-- ignored spine comment -->\n'
+            '    <itemref idref="missing"/>\n'
+            '    <itemref idref="c1"/>',
+        )
 
     files = {
         "mimetype": "application/epub+zip",

@@ -196,8 +196,9 @@ class Chapter:
     def images(self) -> tuple[Image, ...]:
         seen: dict[str, Image] = {}
         for block in self.blocks:
-            for img in block.images:
-                seen.setdefault(img.path, img)
+            for node in block:
+                for img in node.images:
+                    seen.setdefault(img.path, img)
         return tuple(seen.values())
 
     @cached_property
@@ -230,9 +231,10 @@ class Chapter:
         """Resolve a footnote target id to its block, within this chapter."""
         return self.block_by_id(target_id)
 
-    @cached_property
-    def _note_text_by_id(self) -> dict[str, str]:
-        """The full text of each multi-paragraph note in this chapter, by id.
+    def _gather_notes(
+        self, extra_targets: frozenset[str] = frozenset()
+    ) -> dict[str, str]:
+        """The full text of multi-paragraph notes in this chapter, by id.
 
         A note's target is the single paragraph its anchor owns; when the
         paragraphs after it carry no id of their own, the note runs on to the
@@ -241,9 +243,10 @@ class Chapter:
         an inline note, not a run of endnotes), keeps its own paragraph alone
         and is absent from this map.
 
-        Note starts are read straight from `blocks`, never from `footnotes`:
-        a same-chapter note would otherwise resolve through the very property
-        being computed.
+        When `extra_targets` is given (cross-chapter lookup into an endnotes
+        document), any other id-bearing block or heading in this chapter also
+        bounds a note's continuation run so it cannot swallow notes belonging
+        to another chapter.
         """
         top = self.blocks
         position = {block.id: i for i, block in enumerate(top)}
@@ -254,9 +257,18 @@ class Chapter:
                     target = node.attributes.get("target_id")
                     if target in position:
                         starts.add(position[target])
+        for target in extra_targets:
+            if target in position:
+                starts.add(position[target])
+        if extra_targets:
+            for i, block in enumerate(top):
+                if block.kind == HEADING or block.attributes.get("dom_ids"):
+                    starts.add(i)
         ordered = sorted(starts)
         texts: dict[str, str] = {}
         for i, start in enumerate(ordered[:-1]):  # the last note is unbounded
+            if extra_targets and top[start].id not in extra_targets and top[start].kind == HEADING:
+                continue
             span = top[start:ordered[i + 1]]
             if any(block.kind == FOOTNOTE_REF for block in span):
                 continue
@@ -264,6 +276,11 @@ class Chapter:
                 block.plain_text for block in span if block.plain_text
             )
         return texts
+
+    @cached_property
+    def _note_text_by_id(self) -> dict[str, str]:
+        """Same-chapter multi-paragraph notes, read straight from `blocks`."""
+        return self._gather_notes()
 
     @cached_property
     def footnotes(self) -> tuple[Footnote, ...]:
@@ -274,30 +291,47 @@ class Chapter:
         extracted. A marker the graph could not resolve stays listed with
         `target_id` None — the book's own link still serves it.
         """
-        edges: list[Footnote] = []
+        refs: list[tuple[Block, str | None, int | None]] = []
+        refs_by_chapter: dict[int, set[str]] = {}
         for block in self.blocks:
             for node in block:  # Block.__iter__ walks nested blocks too
                 if node.kind != FOOTNOTE_REF:
                     continue
                 target_id = node.attributes.get("target_id")
                 target_chapter: int | None = None
-                dom_ids: tuple[str, ...] = ()
-                note_text: str | None = None
                 if target_id and "/" in target_id:
                     target_chapter = int(target_id[1:target_id.index("/")])
-                    chapter = self._book.chapters[target_chapter]
-                    target = chapter.block_by_id(target_id)
-                    if target is not None:
-                        dom_ids = tuple(target.attributes.get("dom_ids") or ())
-                        note_text = (chapter._note_text_by_id.get(target_id)
-                                     or target.plain_text or None)
-                edges.append(Footnote(
-                    block_id=node.id,
-                    text=node.text,
-                    href=node.attributes.get("href") or "",
-                    target_id=target_id,
-                    target_chapter=target_chapter,
-                    target_dom_ids=dom_ids,
-                    note_text=note_text,
-                ))
+                    if target_chapter != self.index:
+                        refs_by_chapter.setdefault(target_chapter, set()).add(target_id)
+                refs.append((node, target_id, target_chapter))
+
+        cross_notes = {
+            idx: self._book.chapters[idx]._gather_notes(frozenset(ids))
+            for idx, ids in refs_by_chapter.items()
+        }
+
+        edges: list[Footnote] = []
+        for node, target_id, target_chapter in refs:
+            dom_ids: tuple[str, ...] = ()
+            note_text: str | None = None
+            if target_chapter is not None:
+                chapter = self._book.chapters[target_chapter]
+                target = chapter.block_by_id(target_id)
+                if target is not None:
+                    dom_ids = tuple(target.attributes.get("dom_ids") or ())
+                    note_map = (
+                        self._note_text_by_id
+                        if target_chapter == self.index
+                        else cross_notes.get(target_chapter, {})
+                    )
+                    note_text = note_map.get(target_id) or target.plain_text or None
+            edges.append(Footnote(
+                block_id=node.id,
+                text=node.text,
+                href=node.attributes.get("href") or "",
+                target_id=target_id,
+                target_chapter=target_chapter,
+                target_dom_ids=dom_ids,
+                note_text=note_text,
+            ))
         return tuple(edges)

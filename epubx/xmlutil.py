@@ -98,7 +98,13 @@ def parse_html(data: bytes) -> html.HtmlElement | None:
         return None
 
 
-def text_of(element) -> str:
+def text_of(
+    element,
+    *,
+    skip_tags=(),
+    include_tail: bool = True,
+    skip_sep: str = "",
+) -> str:
     """Collapsed text content, with `<script>`/`<style>` text excluded."""
     if element is None:
         return ""
@@ -110,16 +116,23 @@ def text_of(element) -> str:
             if not is_root and node.tail:
                 parts.append(node.tail)
             return
-        if not is_root and node.tag == "br":
+        name = local_name(node)
+        if not is_root and name in skip_tags:
+            if node.tail:
+                if skip_sep and parts:
+                    parts.append(skip_sep)
+                parts.append(node.tail)
+            return
+        if not is_root and name == "br":
             parts.append("\n")
         if node.text:
             parts.append(node.text)
         # "Parse, don't judge": script/style are reported, not rendered, so
         # their text is excluded here rather than stripped from the tree.
-        if node.tag not in ("script", "style"):
+        if name not in ("script", "style"):
             for child in node:
                 walk(child)
-        if node.tail:
+        if (not is_root or include_tail) and node.tail:
             parts.append(node.tail)
 
     walk(element, is_root=True)
@@ -130,7 +143,7 @@ def local_name(element) -> str:
     tag = getattr(element, "tag", None)
     if not isinstance(tag, str):
         return ""
-    return tag.rsplit("}", 1)[-1].lower()
+    return tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
 
 
 def epub_type(element) -> list[str]:

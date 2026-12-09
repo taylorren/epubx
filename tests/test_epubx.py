@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 import time
+import zipfile
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from epubx.hrefs import normalize_href  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import (  # noqa: E402
+    CONTAINER,
+    PNG,
     write_calibre_epub,
     write_chapter_epub,
     write_circled_note_epub,
@@ -83,6 +86,19 @@ def test_spine_order_matches_manifest(book):
         "OEBPS/ch1.xhtml", "OEBPS/text/ch2.xhtml", "OEBPS/svgcover.xhtml",
     ]
     assert [c.index for c in book.chapters] == [0, 1, 2]
+
+
+def test_dangling_spine_itemref_keeps_chapter_indices_aligned(tmp_path):
+    """Skipping a dangling idref or XML comment must not shift Chapter.index."""
+    path = write_epub(tmp_path / "dangling-spine.epub", dangling_spine=True)
+    with open_book(path) as b:
+        assert [c.index for c in b.chapters] == [0, 1, 2]
+        assert all(b.chapters[c.index] is c for c in b.chapters)
+        edges = b.chapters[1].footnotes
+        assert edges and edges[0].target_chapter == 0
+        assert edges[0].target_id.startswith("c0000/")
+        assert "definition" in edges[0].note_text
+        assert b.outline == b.toc
 
 
 def test_bom_prefixed_documents_still_parse(tmp_path):
@@ -170,10 +186,48 @@ def test_nesting_lives_inside_the_owning_block(book):
     listing = next(b for b in blocks if b.kind == "list")
     assert listing.ordered is True
     assert len(listing.items) == 2
+    assert listing.items[0].text == "First item"
     assert listing.items[0].items, "a nested list lives inside its list item"
+    nested = listing.items[0].items[0]
+    assert nested.ordered is False
+    assert [item.text for item in nested.items] == ["Nested item"]
+    assert listing.items[0].plain_text == "First item Nested item"
     table = next(b for b in blocks if b.kind == "table")
     assert len(table.rows) == 2 and len(table.rows[0]) == 2
     assert table.attributes["caption"] == "Measurements"
+
+
+def test_deeply_nested_lists_preserve_items_tails_and_ids(tmp_path):
+    """Multi-level lists keep inner items, trailing text, and DOM id targets."""
+    chapter = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        '<p>See <a href="#fn_deep">note</a>.</p>'
+        '<ul><li>Level 1'
+        '<ol><li>Level 2'
+        '<ul><li id="fn_deep">Level 3</li></ul>'
+        '</li></ol>'
+        'after nested</li></ul>'
+        '</body></html>'
+    )
+    path = write_chapter_epub(tmp_path / "nested-lists.epub", chapter)
+    with open_book(path) as b:
+        ch = b.chapters[0]
+        outer = next(blk for blk in ch.blocks if blk.kind == "list")
+        assert outer.ordered is False
+        li1 = outer.items[0]
+        assert li1.text == "Level 1 after nested"
+        assert li1.plain_text == "Level 1 after nested Level 2 Level 3"
+        ol = li1.items[0]
+        assert ol.ordered is True
+        li2 = ol.items[0]
+        assert li2.text == "Level 2"
+        ul2 = li2.items[0]
+        assert ul2.ordered is False
+        li3 = ul2.items[0]
+        assert li3.text == "Level 3"
+        assert ch.footnotes[0].target_id == li3.id
+        assert ch.footnotes[0].note_text == "Level 3"
 
 
 def test_definition_list_carries_term_and_definition(book):
@@ -219,6 +273,30 @@ def test_page_break_and_math(book):
     assert any(b.kind == "page_break" for b in blocks)
     math = next(b for b in blocks if b.kind == "math")
     assert math.attributes["mathml"]["tag"] == "math"
+
+
+def test_inline_math_preserves_surrounding_prose_and_tails(tmp_path):
+    """Inline math stays out of paragraph text without dropping tails or sibling tags."""
+    chapter = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        '<p>Before <em>em</em> after <math><mi>x</mi></math> end.</p>'
+        '<p>Value (<math><mi>y</mi></math>)</p>'
+        '<div><p>With <math><mi>z</mi></math> inline.</p> Trailing prose.</div>'
+        '</body></html>'
+    )
+    path = write_chapter_epub(tmp_path / "inline-math.epub", chapter)
+    with open_book(path) as b:
+        blocks = b.chapters[0].blocks
+        paras = [blk for blk in blocks if blk.kind == "paragraph"]
+        maths = [blk for blk in blocks if blk.kind == "math"]
+        assert [p.text for p in paras] == [
+            "Before em after end.",
+            "Value ()",
+            "With inline. Trailing prose.",
+        ]
+        assert [m.text for m in maths] == ["x", "y", "z"]
+        assert b.chapters[0].plain_text.count("Trailing prose.") == 1
 
 
 def test_plain_text_is_derived_and_memoized(book):
@@ -563,7 +641,11 @@ def test_nested_blocks_are_frozen_too(book):
     """`items` and `rows` are frozen recursively, not just the top level."""
     listing = next(b for b in book.chapters[0].blocks if b.kind == "list")
     assert listing.items and listing.items[0].items, "a nested list lives here"
-    for nested in (listing.items[0], listing.items[0].items[0]):
+    for nested in (
+        listing.items[0],
+        listing.items[0].items[0],
+        listing.items[0].items[0].items[0],
+    ):
         with pytest.raises(TypeError):
             nested.attributes["element"] = "p"
 
@@ -590,4 +672,195 @@ def test_freeze_survives_a_reentrant_parse(tmp_path):
                 for node in block:  # nested blocks included
                     with pytest.raises(TypeError):
                         node.attributes["element"] = "p"
+
+
+# -- Medium-priority regression guards ------------------------------------
+
+def _write_custom_epub(path, chapters: dict[str, str], images: dict[str, bytes] = ()):
+    manifest = "".join(
+        f'    <item id="doc{i}" href="{href}" media-type="application/xhtml+xml"/>\n'
+        for i, href in enumerate(chapters)
+    ) + "".join(
+        f'    <item id="img{i}" href="{href}" media-type="image/png"/>\n'
+        for i, href in enumerate(dict(images))
+    )
+    spine = "".join(f'    <itemref idref="doc{i}"/>\n' for i in range(len(chapters)))
+    opf = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:title>Custom</dc:title><dc:language>en</dc:language>'
+        '<dc:identifier id="id">urn:uuid:custom</dc:identifier>'
+        '</metadata>'
+        f'<manifest>\n{manifest}</manifest>'
+        f'<spine>\n{spine}</spine>'
+        '</package>'
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip",
+                    compress_type=zipfile.ZIP_STORED)
+        zf.writestr("META-INF/container.xml", CONTAINER)
+        zf.writestr("OEBPS/content.opf", opf)
+        for href, body in chapters.items():
+            zf.writestr(f"OEBPS/{href}", body.encode("utf-8"))
+        for href, data in dict(images).items():
+            zf.writestr(f"OEBPS/{href}", data)
+    return path
+
+
+def test_head_title_is_not_emitted_as_paragraph(tmp_path):
+    """`<head><title>` is document metadata, not body prose, while style/script stay."""
+    chapter = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml">'
+        '<head><title>Meta Title</title><style>p{}</style><script>var a=1;</script></head>'
+        '<body><h1>Body Heading</h1><p>Body prose.</p></body></html>'
+    )
+    path = write_chapter_epub(tmp_path / "head.epub", chapter)
+    with open_book(path) as b:
+        blocks = b.chapters[0].blocks
+        assert not any(blk.text == "Meta Title" for blk in blocks)
+        assert [blk.attributes.get("element") for blk in blocks[:2]] == ["style", "script"]
+        assert b.chapters[0].plain_text == "Body Heading\n\nBody prose."
+
+
+def test_cross_document_multiblock_endnotes_are_gathered(tmp_path):
+    """Multi-paragraph endnotes in a separate notes chapter gather up to the next boundary."""
+    ch1 = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        '<p>Prose<a href="notes.xhtml#fn1">1</a>.</p>'
+        '</body></html>'
+    )
+    notes = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        '<p id="fn1">First note opens here, and</p>'
+        '<p>continues into a second paragraph.</p>'
+        '<h2>Chapter 2 Notes</h2>'
+        '<p id="fn2">Another chapter note.</p>'
+        '</body></html>'
+    )
+    path = _write_custom_epub(
+        tmp_path / "cross-endnotes.epub",
+        {"ch1.xhtml": ch1, "notes.xhtml": notes},
+    )
+    with open_book(path) as b:
+        edges = b.chapters[0].footnotes
+        assert len(edges) == 1
+        assert edges[0].target_chapter == 1
+        assert edges[0].note_text == (
+            "First note opens here, and\n\ncontinues into a second paragraph."
+        )
+
+
+def test_same_line_swept_footnote_markers_are_not_deduplicated(tmp_path):
+    """Single-line minified XHTML with repeated hrefs keeps every swept marker."""
+    chapter = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        '<h2>One<a href="#fn1">1</a></h2><h3>Two<a href="#fn1">1</a></h3>'
+        '<p id="fn1">Shared note.</p></body></html>'
+    )
+    path = write_chapter_epub(tmp_path / "one-line.epub", chapter)
+    with open_book(path) as b:
+        edges = b.chapters[0].footnotes
+        assert len(edges) == 2
+        assert all(e.href == "#fn1" and e.note_text == "Shared note." for e in edges)
+
+
+def test_stray_id_claiming_evicts_duplicates_and_scales_linearly(tmp_path):
+    """Duplicate DOM ids evict cleanly and 1,500-id chapters stay fast."""
+    dup_chapter = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        '<p id="dup">First</p><p id="dup">Second</p>'
+        '</body></html>'
+    )
+    dup_path = write_chapter_epub(tmp_path / "dup-id.epub", dup_chapter)
+    with open_book(dup_path) as b:
+        blocks = b.chapters[0].blocks
+        assert "dup" not in (blocks[0].attributes.get("dom_ids") or ())
+        assert "dup" in (blocks[1].attributes.get("dom_ids") or ())
+
+    many = "".join(f'<div id="w{i}"><p id="p{i}">Para {i}</p></div>' for i in range(1500))
+    big_chapter = f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body>{many}</body></html>'
+    big_path = write_chapter_epub(tmp_path / "big-ids.epub", big_chapter)
+    with open_book(big_path) as b:
+        start = time.perf_counter()
+        blocks = b.chapters[0].blocks
+        elapsed = time.perf_counter() - start
+        assert len(blocks) == 1500
+        assert elapsed < 1.0, f"1,500-id chapter took {elapsed:.2f}s"
+
+
+def test_prefixed_math_and_svg_are_matched(tmp_path):
+    """Prefixed `<m:math>` and `<svg:svg>` are parsed identically to unprefixed tags."""
+    chapter = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml" '
+        'xmlns:m="http://www.w3.org/1998/Math/MathML" '
+        'xmlns:svg="http://www.w3.org/2000/svg" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<body>'
+        '<p>Before <m:math><m:mi>x</m:mi></m:math> after.</p>'
+        '<svg:svg><svg:image xlink:href="img/pic.png"/></svg:svg>'
+        '</body></html>'
+    )
+    path = _write_custom_epub(
+        tmp_path / "prefixed.epub",
+        {"ch.xhtml": chapter},
+        images={"img/pic.png": PNG},
+    )
+    with open_book(path) as b:
+        blocks = b.chapters[0].blocks
+        para = next(blk for blk in blocks if blk.kind == "paragraph")
+        math = next(blk for blk in blocks if blk.kind == "math")
+        fig = next(blk for blk in blocks if blk.kind == "figure")
+        assert para.text == "Before after."
+        assert math.text == "x"
+        assert math.attributes["mathml"]["tag"] == "math"
+        assert fig.images[0].path == "OEBPS/img/pic.png"
+
+
+def test_images_inside_lists_definitions_headings_and_pre_are_kept(tmp_path):
+    """Images inside headings, preformatted blocks, list items, and dd are preserved."""
+    chapter = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        '<h2>Title <img src="img/h.png" alt="H"/></h2>'
+        '<pre>Code <img src="img/p.png" alt="P"/></pre>'
+        '<ul><li>Outer <img src="img/l1.png" alt="L1"/>'
+        '<ul><li>Inner <img src="img/l2.png" alt="L2"/></li></ul></li></ul>'
+        '<dl><dt>Term</dt><dd>Def <img src="img/d.png" alt="D"/></dd></dl>'
+        '</body></html>'
+    )
+    images = {
+        "img/h.png": PNG,
+        "img/p.png": PNG,
+        "img/l1.png": PNG,
+        "img/l2.png": PNG,
+        "img/d.png": PNG,
+    }
+    path = _write_custom_epub(tmp_path / "block-imgs.epub", {"ch.xhtml": chapter}, images=images)
+    with open_book(path) as b:
+        ch = b.chapters[0]
+        heading = next(blk for blk in ch.blocks if blk.kind == "heading")
+        pre = next(blk for blk in ch.blocks if blk.kind == "preformatted")
+        listing = next(blk for blk in ch.blocks if blk.kind == "list")
+        dl = next(blk for blk in ch.blocks if blk.kind == "definition_list")
+
+        assert [i.path for i in heading.images] == ["OEBPS/img/h.png"]
+        assert [i.path for i in pre.images] == ["OEBPS/img/p.png"]
+        assert [i.path for i in listing.items[0].images] == ["OEBPS/img/l1.png"]
+        inner_li = listing.items[0].items[0].items[0]
+        assert [i.path for i in inner_li.images] == ["OEBPS/img/l2.png"]
+        assert [i.path for i in dl.items[0].images] == ["OEBPS/img/d.png"]
+        assert {i.path for i in ch.images} == {
+            "OEBPS/img/h.png",
+            "OEBPS/img/p.png",
+            "OEBPS/img/l1.png",
+            "OEBPS/img/l2.png",
+            "OEBPS/img/d.png",
+        }
 

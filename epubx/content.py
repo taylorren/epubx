@@ -61,7 +61,7 @@ MATH_TAGS = {"math"}
 CONTAINER_TAGS = {"aside", "section", "nav", "header", "footer", "article", "div"}
 # `epub:type="pagebreak"` appears 516 times in the corpus.
 PAGEBREAK_MARKERS = {"pagebreak", "page-break"}
-# 7,905 footnote markers across 23 books in the corpus. `foot` is a token of
+# 11,106 footnote markers across 26 books in the corpus. `foot` is a token of
 # its own, not a prefix of `footnote`: 自由的窄廊 writes every marker as
 # `href="ch1.xhtml#foot-1"` with `class="ref"` — no semantic type, no footnote
 # class — and names each note's element `id="foot-1"`, so the fragment is the
@@ -722,7 +722,7 @@ def _header_rows(rows) -> int:
 def _math_attrs(element) -> dict:
     """Preserve the MathML structure as an attribute payload.
 
-    Math has 0 occurrences across the corpus (300 books, 15,308 chapters), so
+    Math has 0 occurrences across the corpus (301 books, 15,350 chapters), so
     this path is spec-derived and exercised only by hand-written fixtures:
     specification-correct, empirically unvalidated until a real math EPUB
     appears.

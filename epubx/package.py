@@ -535,7 +535,8 @@ class Book:
 
         Three conventions coexist and all are accepted: EPUB 3's
         `properties="cover-image"`, an EPUB 2 `guide` reference of type `cover`
-        (255 books), and `<meta name="cover">` naming a manifest item (251).
+        (285 books), and `<meta name="cover">` naming a manifest item (296
+        books).
 
         A `guide` cover reference often points at a *document* rather than an
         image — a title page, say — so a candidate only wins if it is actually

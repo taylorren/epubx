@@ -130,20 +130,21 @@ cells) lives inside the owning block.
 
 | Kind | Blocks / books | Notes |
 |---|---|---|
-| `paragraph` | 661,108 / 296 | |
-| `heading` | 16,799 / 139 | `level` in `attributes` |
+| `paragraph` | 653,706 / 297 | |
+| `heading` | 17,007 / 140 | `level` in `attributes` |
 | `quote` | 10,804 / 27 | |
-| `list` | 9,477 / 47 | `items`; ordered/unordered, nested |
-| `figure` | 9,082 / 294 | caption in `text` and `attributes` |
-| `footnote_ref` | 7,905 / 23 | graph edge to `target_id` |
+| `list` | 12,767 / 47 | `items`; ordered/unordered, nested |
+| `figure` | 9,136 / 295 | caption in `text` and `attributes` |
+| `footnote_ref` | 11,106 / 26 | graph edge to `target_id` |
 | `preformatted` | 2,812 / 17 | |
 | `definition_list` | 2,058 / 8 | `glossterm`/`glossdef` |
 | `table` | 528 / 30 | `rows`, `header_rows` |
 | `page_break` | 516 / 4 | `epub:type="pagebreak"` |
 | `math` | **0** | spec-derived, synthetic fixtures |
 
-Counts are measured over the 300-book corpus and **include nested blocks**
-(721,089 in total), so a list's items are counted alongside the list itself.
+Counts are measured over the 297 supported books of the 301-book corpus and
+**include nested blocks** (720,440 in total), so a list's items are counted
+alongside the list itself.
 
 Also observed and modelled: `bodymatter` / `frontmatter` / `backmatter` /
 `landmarks` / `titlepage` / `warning` semantics.
@@ -176,27 +177,27 @@ image format, it hands over the book's own bytes.
 
 ## Robustness rules
 
-Ranked by measured frequency over the 300-book corpus, none privileged in code:
+Ranked by measured frequency over the 301-book corpus, none privileged in code:
 
 | Rule | Measured | Response |
 |---|---|---|
-| NCX present | 299/300 (99.7%) | primary nav source; nav preferred when both exist |
-| OPF declares 2.0, is EPUB 2 | 284/300 (95%) | trust structure over version string |
-| Missing nav | 284/300 (95%) | NCX, else spine order |
-| Cover via `meta name="cover"` vs `guide` | 295 vs 282 books | accept both |
-| `epub:type` role refinements | 9/300 (3%) | merge into `metadata.creators` |
-| Percent-encoded / `../` hrefs | 3/300 books percent-encoded | normalise |
-| Missing NCX | 1/300 | spine order |
-| Content not well-formed XML | 4 of 3,513 documents | `recover=True` |
-| Font obfuscation (fonts only in `encryption.xml`) | 2/300 books | not DRM — parse, record `obfuscated_fonts` |
-| DRM | **0/300** | named `unsupported`, no attempt |
-| BOM before `<?xml` | **0 of 16,178 members** | stripped; lxml tolerates them anyway |
+| NCX present | 301/301 (100%) | primary nav source; nav preferred when both exist |
+| OPF declares 2.0, is EPUB 2 | 284/301 (94%) | trust structure over version string |
+| Missing nav | 284/301 (94%) | NCX, else spine order |
+| Cover via `meta name="cover"` vs `guide` | 296 vs 285 books | accept both |
+| `epub:type` role refinements | 8/301 (2.7%) | merge into `metadata.creators` |
+| Percent-encoded / `../` hrefs | 3/301 books percent-encoded | normalise |
+| Missing NCX | **0/301** | spine order |
+| Content not well-formed XML | 1 of 11,977 content documents | `recover=True` |
+| Font obfuscation (fonts only in `encryption.xml`) | 2/301 books | not DRM — parse, record `obfuscated_fonts` |
+| DRM | **0/301** | named `unsupported`, no attempt |
+| BOM before `<?xml` | **0 of 16,225 XML-ish members** | stripped; lxml tolerates them anyway |
 
 ---
 
 ## Reference corpus
 
-A working Calibre library: **300 books, 1.39 GB, mostly Chinese**, discovered by
+A working Calibre library: **301 books, 1.31 GiB, mostly Chinese**, discovered by
 walking `*.epub`. One further book sits under `.caltrash/` and is excluded. The
 count drifts as the library changes, so it is always quoted as approximate. There
 is no manifest — expected values come from the books themselves and from the
@@ -204,32 +205,53 @@ assertions in `tests/test_corpus.py`.
 
 Measured over the full set with `tools/audit_corpus.py`:
 
-- **15,308 chapters, 721,089 blocks, 104,659,634 characters** of text across 296
-  supported books.
+- **15,350 chapters, 720,440 blocks, 104,974,941 characters** of text. The
+  chapters count every book including the deferred ones; blocks and characters
+  are the 297 supported books.
 - **Zero uncaught exceptions and zero RED findings** — nothing that should render
-  fails to. 36 AMBER findings, all degraded-but-readable: 3 books with TOC
-  entries pointing at missing members, 4 with images referenced but not bundled,
-  2 with unresolved footnotes, 13 whose contents names less than half its spine
-  (a drawer with next to nothing in it).
+  fails to. 37 AMBER findings across 21 books (a book can carry more than one),
+  all degraded-but-readable: 3 books with TOC entries pointing at missing
+  members, 4 with images referenced but not bundled (18 images), 2 with
+  unresolved footnotes (5 markers), 13 whose contents names less than half its
+  spine (a drawer with next to nothing in it), and 1 whose chapters hold far less
+  text than their markup (the lost-text smell, PITFALLS 1/14).
 - **Unlisted spine: 3,110 documents across 271 of 297 supported books** — spine
   pages no TOC entry names (title pages, promo pages, photo inserts: 自由的窄廊's
   fifteen 相片集 plates hid there while its text cited them). The count is
   inventory, not a defect — most books leave something out — and the audit flags
   only a contents that reaches less than half the spine.
-- **7,905 footnote references, 5 unresolved** — 2 are the publisher typo recorded
+- **11,106 footnote references, 5 unresolved** — 2 are the publisher typo recorded
   under Known limitations, 3 point at external web URLs.
-- OPF version: **2.0 → 284, 3.0 → 16**. No book declares 1.0 or 1.1.
-- TOC source: **NCX → 284, nav → 16**.
-- Metadata: title 298/300, author 297/300, language 298/300; a cover is present
-  in 294/300.
-- Images: **14,113 JPEG, 1,196 PNG, 107 GIF, 1 SVG**.
+- OPF version: **2.0 → 284, 3.0 → 17**. No book declares 1.0 or 1.1.
+- TOC source: **NCX → 284, nav → 17**.
+- Metadata: title 299/301, author 298/301, language 299/301; a cover is present
+  in 295/301.
+- Images: **14,164 JPEG, 1,196 PNG, 107 GIF, 1 SVG** — archive members, counting
+  the four image-only books' 1,395 scans.
 - Deferred by design: **4 image-only books, 0 DRM**. Font obfuscation (not DRM)
   in 2 books.
-- **Zero BOMs** across 16,178 XML-ish members.
+- **Zero BOMs** across 16,225 XML-ish members.
+
+Two things moved these figures since the previous run, and both are attributable.
+First, one EPUB 3 book was added to the library — 42 chapters, 7,683 blocks, 3,201
+footnote markers, 540,070 characters — which accounts for the step in those four
+totals, in the EPUB 3 count and in each metadata count by one. (The number of
+books holding footnotes rose by three, not one, so the library has been edited in
+place as well; the figures above are the measurement, not a reconstruction of it.)
+Second, 0.2.4 changed what counts as a block: `<head><title>` is no longer body
+prose, multi-paragraph endnotes are gathered across documents, and blocks are now
+emitted for deeper list nesting and for images nested in headings, list items,
+`pre` and `dt`. Re-running the audit with the pre-0.2.4 parser over these same
+books separates the two: blocks 728,772 → 720,440 (`paragraph` −11,625, `list`
++3,290, `figure` +3), characters −224,763, while `footnote_ref`, `heading`,
+`quote`, `preformatted`, `definition_list`, `table` and `page_break` are
+unchanged. The paragraphs that went away are title text that was never body
+prose; the extra lists are nesting that used to be flattened into the parent
+item. No reading text left the graph.
 
 Tests read books from a local path defined by `EPUBX_CORPUS` and skip cleanly
 when it is absent, so CI works without books. With a **local** copy of the corpus
-present the whole suite is green: **92 passed, 0 skipped**. Over a network mount
+present the whole suite is green: **111 passed, 0 skipped**. Over a network mount
 `test_open_is_under_fifty_milliseconds` measures the mount rather than the parser
 and can fail on that alone (PITFALLS 11), so benchmark against a local copy.
 
@@ -254,17 +276,17 @@ images.
 **Footnote normalization** — compact-id recognition (Word/Calibre exports:
 `fn674`, `_ftn5`, `note12`) and the normalized edge list `Chapter.footnotes`
 (marker → resolved target block + the note's text) — was verified against a
-300-book Calibre library (the project's `EPUBX_CORPUS`; the count drifts as
-the library changes, hence "approximately 300 books"): **7,905 footnote
-markers across 23 books, 7,900 resolved (99.9%)**. 5,890 of those markers
-(75% of the total) exist only through the compact-id recognition — six books
+301-book Calibre library (the project's `EPUBX_CORPUS`; the count drifts as
+the library changes, hence "approximately 300 books"): **11,106 footnote
+markers across 26 books, 11,101 resolved (99.9%)**. 5,890 of those markers
+(53% of the total) exist only through the compact-id recognition — six books
 gained ten or more markers each, one alone gained 3,916. Five markers are
 unresolved corpus-wide: 2 are the publisher typo recorded under Known
 limitations, 3 point at external web URLs. The same verification run caught
 a reentrant-parse defect in four books (PITFALLS 17) — the corpus doing its
 job.
 
-**Spec-derived only:** math — **0 occurrences across the 300-book corpus**.
+**Spec-derived only:** math — **0 occurrences across the 301-book corpus**.
 Hand-written synthetic MathML fixtures. This code path will be
 specification-correct and empirically unvalidated until a real math EPUB
 appears; recorded as such rather than claimed as tested.

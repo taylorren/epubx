@@ -9,9 +9,9 @@ Read this before changing the parser. Most of these are ways to be *quietly*
 wrong, which is the only failure mode that matters in a library whose job is to
 report what a document contains.
 
-**Evidence base:** 300 EPUB files (1.39 GB, mostly Chinese, from a Calibre
-library). Current state: **0 uncaught exceptions**, 661,108 paragraphs,
-7,900/7,905 footnote references resolved, 4 books named image-only.
+**Evidence base:** 301 EPUB files (1.31 GiB, mostly Chinese, from a Calibre
+library). Current state: **0 uncaught exceptions**, 653,706 paragraphs,
+11,101/11,106 footnote references resolved, 4 books named image-only.
 
 ---
 
@@ -378,7 +378,7 @@ the declared contents still gets them verbatim. Two consequences are deliberate:
   was wrong.
 - **Math** has 0 occurrences across the corpus. The MathML path is
   specification-correct and empirically unvalidated — synthetic fixtures only.
-- **5 of 7,905 footnote references cannot resolve.** 2 are in *Zhe Ben Shu Jiao
+- **5 of 11,106 footnote references cannot resolve.** 2 are in *Zhe Ben Shu Jiao
   Shi Yao*, where the book references `#fn__1`/`#fn__2` but defines
   `#fnt__1`/`#fnt__2` — a publisher typo, missing `t`. The other 3 point at
   external web URLs, which are not zip members. Nothing a parser can do;

@@ -21,8 +21,8 @@ states something epubx cannot represent is named in `book.unsupported` rather
 than given an invented answer.
 
 The translation is checked against **~300 real EPUBs** — a working Calibre
-library, 1.39 GB, mostly Chinese. All of them open and parse with zero uncaught
-exceptions, 7,900 of 7,905 footnote references resolve, and every modelled block
+library, 1.31 GiB, mostly Chinese. All of them open and parse with zero uncaught
+exceptions, 11,101 of 11,106 footnote references resolve, and every modelled block
 kind except `math` occurs in real data. See *Verified against ~300 real EPUBs*
 below for what that does and does not prove.
 
@@ -177,22 +177,23 @@ resolving, 72,629 words, zero uncaught exceptions. It has no
 
 ## Verified against ~300 real EPUBs
 
-The reference corpus is a working Calibre library — **300 books, 1.39 GB, mostly
+The reference corpus is a working Calibre library — **301 books, 1.31 GiB, mostly
 Chinese** — walked for `*.epub` with no manifest, so the count drifts as the
 library changes. Every figure SPEC.md reports about the corpus is measured over
 this set rather than estimated from it; see *Reference corpus* there for the full
 inventory.
 
-- **300/300 books parse with zero uncaught exceptions**, and the audit reports
-  zero RED findings — nothing that should render fails to. With a local copy of
-  the corpus the whole suite is green: 92 passed, 0 skipped. (Over a network
+- **301/301 books parse with zero uncaught exceptions**, and the audit reports
+  zero RED findings — nothing that should render fails to. With the corpus
+  mounted the whole suite is green: 111 passed, 0 skipped. (Over a network
   mount the `open()` timing test can measure the mount instead of the parser —
   PITFALLS 11.)
-- **Every modelled kind except `math` occurs in real data** — 721,089 blocks
-  across 15,308 chapters, including the five that synthetic fixtures had been
+- **Every modelled kind except `math` occurs in real data** — 720,440 blocks
+  across 11,977 chapters (15,350 once the image-only books' page-per-image
+  chapters are counted too), including the five that synthetic fixtures had been
   the only cover for: `table`, `definition_list`, `preformatted`, `quote`,
   `figure`.
-- **7,900 of 7,905 footnote references resolve.** The 5 that do not are 2
+- **11,101 of 11,106 footnote references resolve.** The 5 that do not are 2
   publisher typos (`#fn__1` referenced, `#fnt__1` defined) and 3 external web
   URLs — correctly left unresolved rather than guessed at.
 - `open()` median **13 ms on a 176 MB book** (criterion 1).

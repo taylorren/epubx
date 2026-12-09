@@ -1,6 +1,6 @@
 """Synthetic EPUB fixtures.
 
-The reference corpus (300 books) is read from `EPUBX_CORPUS`; these fixtures
+The reference corpus (301 books) is read from `EPUBX_CORPUS`; these fixtures
 are the floor beneath it, so the suite passes in CI with no books present.
 """
 
